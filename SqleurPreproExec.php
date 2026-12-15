@@ -49,6 +49,7 @@ class SqleurPreproExec extends SqleurPrepro
 	{
 		if(isset($this->_lanceur)) throw $this->_sqleur->exception('Impossible de lancer une opération alors que la dernière tourne encore');
 		
+		/* À FAIRE: sauf derrière var */
 		$commande = $this->_sqleur->appliquerDéfs($commande);
 		
 		$exprDest = '(?:(?:'.implode('|', array_keys(self::$OptionsTable)).') +)*_';
@@ -61,7 +62,7 @@ class SqleurPreproExec extends SqleurPrepro
 			'//(?<para>[1-9][0-9]*)',
 		];
 		$exprBouts = '@^(?:'.implode('|', $exprBouts).')@i';
-		$exprBouts = strtr($exprBouts, [ ' ' => '[\s\r\n]+', '__' => '[^\s]+', '_' => '\w+' ]);
+		$exprBouts = strtr($exprBouts, [ ' ' => '[\s\r\n]+', '__' => '[^\s]+', '_' => ':?\w+' ]);
 		
 		$p = [];
 		
@@ -159,6 +160,10 @@ class SqleurPreproExec extends SqleurPrepro
 			$es[self::PES_TABLE] = $bout;
 		}
 		if(!isset($es[self::PES_TABLE])) throw $this->_sqleur->exception($descr.': nom de table manquant');
+		
+		$es += [ self::PES_VAR => false ];
+		if($es[self::PES_VAR])
+			$es[self::PES_TEMP] = true;
 		// Protection: on n'écrase pas une table non temporaire, sauf si demandé explicitement.
 		if((!isset($es[self::PES_TEMP]) || !$es[self::PES_TEMP]) && !isset($es[self::PES_SEUL_AU_MONDE]) && $écrabouillageSiNonPrécisé)
 			throw $this->_sqleur->exception('sécurité contre l\'écrasement du contenu de '.$es[self::PES_TABLE].'; si souhaité, précédez-la explicitement du mot-clé \'init\'');
@@ -170,6 +175,7 @@ class SqleurPreproExec extends SqleurPrepro
 	const PES_F = 'format';
 	const F_AGRÉG = '1';
 	const F_ÉCLAT = 'n';
+	const PES_VAR = 'var';
 	const PES_TEMP = 'temp';
 	const PES_SEUL_AU_MONDE = 'vide';
 	const PES_TABLE = 'table';
@@ -181,6 +187,7 @@ class SqleurPreproExec extends SqleurPrepro
 	
 	protected static $OptionsTable =
 	[
+		'var' => [ self::PES_VAR => true ],
 		'temp' => [ self::PES_TEMP => true ],
 		'statique|static|persis(?:tente?|ing)' => [ self::PES_TEMP => false ],
 		'init|vide|new' => [ self::PES_SEUL_AU_MONDE => true ],
@@ -208,6 +215,11 @@ class SqleurPréproExécLanceur
 	
 	protected function _initSorties($params)
 	{
+		// A-t-on vraiment besoin de se brancher à une base? Si tout est déversé vers des variables, non.
+		foreach($params[SqleurPreproExec::P_ES] as $nes => $es)
+			if(!$es[SqleurPreproExec::PES_VAR])
+				$this->_branché = true;
+		
 		$reqs = [];
 		
 		$parDéfautMaintenant = $pdm = " default MAINTENANT()";
@@ -216,6 +228,7 @@ class SqleurPréproExécLanceur
 		if(isset($params[SqleurPreproExec::P_ES]['?'][SqleurPreproExec::PES_TABLE]))
 			$this->_tablePid = $params[SqleurPreproExec::P_ES]['?'][SqleurPreproExec::PES_TABLE];
 		$tPid = $this->_tablePid;
+		if($this->_branché) /* À FAIRE: même dans les cas débranchés côté sorties (uniquement des variables), on pourrait vouloir bénéficier d'une table enregistrant tous les PID lancés: il faudrait alors être plus subtils sur ce test, par exemple _branché serait un masque de bits. On pourrait tester l'existence d'une vraie base au bout par un select 1. */
 		$reqs[] = "create temp table if not exists $tPid (id integer, pid varchar(127), r integer)";
 		
 		$déjà = [ $tPid => true ];
@@ -223,6 +236,7 @@ class SqleurPréproExécLanceur
 		{
 			if(isset($déjà[$es[SqleurPreproExec::PES_TABLE]])) continue;
 			
+			if(!$es[SqleurPreproExec::PES_VAR])
 			$reqs[] = "create".($es[SqleurPreproExec::PES_TEMP] ? ' temp' : '')." table if not exists ".$es[SqleurPreproExec::PES_TABLE]." (pid varchar(127), d integer, h timestamp$parDéfautMaintenant, l integer, t text)";
 			$déjà[$es[SqleurPreproExec::PES_TABLE]] = true;
 			
@@ -232,7 +246,9 @@ class SqleurPréproExécLanceur
 		}
 		foreach($params[SqleurPreproExec::P_ES] as $nes => $es)
 			if($es[SqleurPreproExec::PES_SEUL_AU_MONDE])
+				if(!$es[SqleurPreproExec::PES_VAR])
 				$reqs[] = "delete from ".$es[SqleurPreproExec::PES_TABLE];
+				/* À FAIRE: else vider la variable? Il y a sans doute quelque chose à faire avec des variables cumulatives. */
 		
 		foreach($reqs as $req)
 			$this->_sqleur->exécuter($req, true, true);
@@ -297,11 +313,16 @@ class SqleurPréproExécLanceur
 			$seultNbres = "length(pid) > 0 and length($seultNbres) = 0";
 			$pidc = "1 + coalesce(max(case when $seultNbres then cast(pid as integer) end), 0)";
 		}
-			
+		
+		if($this->_branché)
+		{
 		$pidimax = "coalesce(max(case when id >= $pidi then id + 1 end), $pidi) id";
 		$requIns = "insert into $tPid (id, pid) select $pidimax, $pidc pid from $tPid returning id, pid";
 			$pids = $this->_sqleur->exécuter($requIns, false, true);
 			$pid = $pids->fetchAll();
+		}
+		else // En mode vers variable plutôt que table, on se permet de n'être pas connecté à une base.
+			$pid = [ [ 'id' => $pidi, 'pid' => $pidi ] ];
 		if($pid[0]['id'] > $pidi)
 			self::$DernierId = $pidi = $pid[0]['id'];
 			$pid = $pid[0]['pid'];
@@ -373,8 +394,13 @@ class SqleurPréproExécLanceur
 		
 		// Gestion d'erreur: en fonction de s'il a été déclaré une table de recueil (et donc de rattrapage) des erreurs.
 		
+		if(isset($params[SqleurPreproExec::P_ES]['?'][SqleurPreproExec::PES_VAR]) && $params[SqleurPreproExec::P_ES]['?'][SqleurPreproExec::PES_VAR])
+			$this->_sqleur->ajouterDéfs([ $tPid => $r ]);
+		if($this->_branché)
+		{
 		$requIns = "update $tPid set r = $r where id = $pidi";
 		$this->_sqleur->exécuter($requIns, false, true);
+		}
 		if($r && !isset($params[SqleurPreproExec::P_ES]['?']))
 			throw new Exception("Le processus est sorti en erreur $r");
 	}
@@ -401,6 +427,12 @@ class SqleurPréproExécLanceur
 		if(!isset($this->_nl[$nes][$pidi])) $this->_nl[$nes][$pidi] = 0;
 		$numL = ++$this->_nl[$nes][$pidi];
 		
+		if($this->_es[$nes][SqleurPreproExec::PES_VAR])
+		{
+			$this->_sqleur->ajouterDéfs([ $table => $texte ]);
+			return;
+		}
+		
 		// Évidemment des requêtes paramétrées eussent été plus propres, mais bon le Sqleur est fait pour du texte à la chaîne.
 		$texte = $this->_cs($texte);
 		$pid = $this->_cs($pid);
@@ -422,6 +454,7 @@ class SqleurPréproExécLanceur
 	protected $_params;
 	protected $_tablePid = 'pid';
 	protected $_es;
+	protected $_branché = false; // A-t-on besoin d'être branchés à une vraie base?
 	protected $_pids = [];
 	protected static $DernierId = 0;
 	protected $_tampon = []; // Enregistrement des données à sortir en une seule fois en fin de processus.
