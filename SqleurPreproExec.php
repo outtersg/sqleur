@@ -248,7 +248,8 @@ class SqleurPréproExécLanceur
 			if($es[SqleurPreproExec::PES_SEUL_AU_MONDE])
 				if(!$es[SqleurPreproExec::PES_VAR])
 				$reqs[] = "delete from ".$es[SqleurPreproExec::PES_TABLE];
-				/* À FAIRE: else vider la variable? Il y a sans doute quelque chose à faire avec des variables cumulatives. */
+				else
+					$this->_sqleur->ajouterDéfs([ $es[SqleurPreproExec::PES_TABLE] => [] ]);
 		
 		foreach($reqs as $req)
 			$this->_sqleur->exécuter($req, true, true);
@@ -429,7 +430,11 @@ class SqleurPréproExécLanceur
 		
 		if($this->_es[$nes][SqleurPreproExec::PES_VAR])
 		{
-			$this->_sqleur->ajouterDéfs([ $table => $texte ]);
+			$valeurs = isset($this->_sqleur->_defs['stat'][$table]) ? $this->_sqleur->_defs['stat'][$table] : [];
+			if(!is_array($valeurs))
+				$valeurs = [ $valeurs ];
+			$valeurs[] = $texte;
+			$this->_sqleur->ajouterDéfs([ $table => $valeurs ]);
 			return;
 		}
 		
