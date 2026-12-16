@@ -481,6 +481,8 @@ class Sqleur
 			$chaine = $this->_resteEnCours.$chaine;
 			unset($this->_resteEnCours);
 		}
+		if($laFinEstVraimentLaFin === self::FIN_FICHIER && $chaine && substr($chaine, -1) !== "\n")
+			$chaine .= "\n";
 		$this->_chaîneEnCours = $chaine;
 		
 		// Tous le code gérant cet enquiquinante suite ";\n+/\n*" sera marqué de l'étiquette DML (Découpe Multi-Lignes):
@@ -618,7 +620,7 @@ class Sqleur
 								++$this->_ligne;
 							}
 						// On ne traite que si on aperçoit l'horizon de notre fin de ligne. Dans le cas contraire, on prétend n'avoir jamais trouvé notre #, pour que le Sqleur nous fournisse un peu de rab jusqu'à avoir un bloc complet.
-						if($i >= $n && !$laFinEstVraimentLaFin)
+						if($i >= $n && $laFinEstVraimentLaFin === self::FIN_SUITE)
 						{
 							$i = $j;
 							$this->_ligne = $ligne;
@@ -680,7 +682,7 @@ class Sqleur
 		
 			if(count($this->_boucles))
 			{
-				$ajoutCorpsDeBoucle = $laFinEstVraimentLaFin ? $chaine : substr($chaine, 0, $dernierArret);
+				$ajoutCorpsDeBoucle = $laFinEstVraimentLaFin !== self::FIN_SUITE ? $chaine : substr($chaine, 0, $dernierArret);
 				foreach($this->_boucles as $boucle)
 					$boucle->corps .= $ajoutCorpsDeBoucle;
 			}
@@ -1344,7 +1346,7 @@ class Sqleur
 		// /!\ La ligne suivante est un raccourci, dans le cas le plus courant, pour sortir plus rapidement;
 		//     cependant dans d'autres cas (ex.: "case … histo … | … end" dont le histo contient un is vu ĉ une découpe, m̂ si + tard il sera écarté),
 		//     nous ne sommes pas dernière découpe, et donc seul le gros if derrière assurera le contrôle correct.
-		if($i == count($découpes) - 1 && !$laFinEstVraimentLaFin)
+		if($i == count($découpes) - 1 && $laFinEstVraimentLaFin === self::FIN_SUITE)
 					// N.B.: fait double emploi avec le gros if() plus bas. Mais c'est plus prudent.
 					return Sqleur::CHAÎNE_COUPÉE;
 		
@@ -1354,7 +1356,7 @@ class Sqleur
 			($découpes[$i][1] == $dernierArrêt || $découpes[$i][1] == $dernierRetour || $this->délimiteur(substr($chaîne, $découpes[$i][1] - 1, 1)))
 			&& // Ni rien après?
 			(
-				($découpes[$i][1] + strlen($découpes[$i][0]) == $taille && $laFinEstVraimentLaFin)
+				($découpes[$i][1] + strlen($découpes[$i][0]) == $taille && $laFinEstVraimentLaFin !== self::FIN_SUITE)
 				|| $this->délimiteur(substr($chaîne, $découpes[$i][1] + strlen($découpes[$i][0]), 1))
 			)
 		)
