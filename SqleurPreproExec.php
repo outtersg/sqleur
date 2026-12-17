@@ -49,7 +49,57 @@ class SqleurPreproExec extends SqleurPrepro
 	{
 		if(isset($this->_lanceur)) throw $this->_sqleur->exception('Impossible de lancer une opération alors que la dernière tourne encore');
 		
-		/* À FAIRE: sauf derrière var */
+		/* NOTE: politique d'appliquerDéfs()
+		 * Si la commande comporte des indices de déversement vers des variables, il ne faut surtout pas appliquerDéfs() sur les mots après le mot-clé var, puisqu'ils donnent un nom de variable (et si on les remplace par la valeur actuelle de la variable on va déverser n'importe où, potentiellement vers du vide si la variable est définie mais vide, par exemple comme tableau issu d'un précédent #exec > var STDOUT).
+		 * Enfin, en réalité ce ne sont pas tous les mots après le var qu'il faut préserver, car il peut y avoir quelques autres mots-clés avant le nom de la variable, par exemple vers var OPTIONS STDOUT (avec OPTIONS pouvant valoir mono ou être vide).
+		 * On va donc se concentrer sur les variables tableaux, celles qui ont pu déjà servir de déversoir à un précédent #exec;
+		 * on laisse sciemment remplacer les variables chaînes,
+		 * 1. qui sont plus susceptibles de contenir des mots-clés, donc à laisser remplacer avant analyse,
+		 * 2. dont l'usage comme variable chaîne (#define TRUC val) puis comme tableau (#exec > var TRUC) peut être jugé douteux
+		 *    (et appellerait a minima un #undef préalable; comme en PHP, après avoir utilisé une variable par référence, on l'unset(), cf. https://stackoverflow.com/questions/79724286/weirdness-with-foreach-iteration-of-array-data/79724399#79724399);
+		 * 3. a contrario l'utilisation d'une variable tableau ne se justifie que pour un déversoir var (on imagine mal un #exec > [ table1, table2 ]), sans ambiguïté.
+		 * On aurait certes pu jouer avec le remplacement intégral (et gérer le cas 2.), mais les marqueurs, majoritairement parasites, auraient alors énormément complexifié l'analyse derrière, forçant à reconnaître les mots-clés parfois précédés ou suivis de ces marqueurs.
+		 */
+		
+		// Ce qu'est un mot: ce peut être une variable, donc commençant par :
+		$exprNom = ':?\w+';
+		
+		if(isset($this->_sqleur->_defs['stat']))
+		{
+			// $nouvellesDéfs pour être retravaillées, $défsAmbiguës pour préservation.
+			$nouvellesDéfs = $défsAmbiguës = $this->_sqleur->_defs['stat'];
+			$correspDéfs = [];
+			$nonRempl = [];
+			$num = 1;
+			// On ne travaille pas directement sur $this->_sqleur->_defs['stat'] car on va utiliser appliquerDéfs() dans le corps de boucle, qui aura besoin des valeurs originales.
+			foreach($nouvellesDéfs as $remplacé => & $ptrRemplacement)
+			{
+				// Si la valeur est déjà un tableau, c'est un cas clair où le remplacement est issu d'une de nos précédentes exécutions. On peut dès à présent dire que c'est la valeur qui y prime.
+				// On ne supprime cependant pas le remplacement: il ne faudrait pas qu'un remplacement plus court ne prenne alors le pas, ex.: #for LIGNE in … #done ; #exec > var LIGNES … ; si on supprime la définition de LIGNES, l'#exec devient #exec > var [dernière valeur de LIGNE]S.
+				if(!is_string($ptrRemplacement))
+				{
+					$ptrRemplacement = $this->_sqleur->appliquerDéfs($remplacé); // Elle sait transformer un remplacement tableau (ex.: précédente variable affectée) en sa représentation chaîne.
+					// Implémentation initiale: on souhaitait conserver la valeur de la variable dans le contenu pour l'avoir sur place, sans avoir à repasser par $correspDéfs.
+					// Toutefois, en cas d'un #exec >> var LIGNES ayant déjà accumulé des milliers de lignes, on réinsérait beaucoup de données en les sachant forcément inutiles.
+					//$rempl = "\002$num\037$ptrRemplacement\003";
+					$rempl = "\002$num\003";
+					$correspDéfs[$rempl] = $ptrRemplacement;
+					$nonRempl[$rempl] = $remplacé;
+					/***/ $ptrRemplacement = $rempl;
+					++$num;
+				}
+			}
+			if(count($correspDéfs))
+			{
+				$this->_sqleur->_defs['stat'] = $nouvellesDéfs;
+				unset($this->_sqleur->_defs['statr']); // Et on vide son cache.
+				// Désormais les noms de variable peuvent aussi être un lieu-tenant.
+				$exprNom = "(?:\002[^\003]*\003|".$exprNom.")";
+			}
+			else
+				unset($défsAmbiguës);
+		}
+		
 		$commande = $this->_sqleur->appliquerDéfs($commande);
 		
 		$exprDest = '(?:(?:'.implode('|', array_keys(self::$OptionsTable)).') +)*_';
@@ -62,12 +112,21 @@ class SqleurPreproExec extends SqleurPrepro
 			'//(?<para>[1-9][0-9]*)',
 		];
 		$exprBouts = '@^(?:'.implode('|', $exprBouts).')@i';
-		$exprBouts = strtr($exprBouts, [ ' ' => '[\s\r\n]+', '__' => '[^\s]+', '_' => ':?\w+' ]);
+		$exprBouts = strtr($exprBouts, [ ' ' => '[\s\r\n]+', '__' => '[^\s]+', '_' => $exprNom ]);
 		
 		$p = [];
 		
 		while(preg_match($exprBouts, $commande, $r))
 		{
+			// C'est déjà ça de pris, on expurge pour ne laisser dans commande que la suite.
+			$commande = ltrim(substr($commande, strlen($r[0])));
+			
+			if(isset($défsAmbiguës))
+			{
+				/* À FAIRE: $nonRempl uniquement dans le cas d'une redirection, et après le mot-clé var; sinon $correspDéfs. */
+				foreach($r as & $ptrR)
+					/***/ $ptrR = strtr($ptrR, $nonRempl);
+			}
 			switch(true)
 			{
 				case isset($r['op']) && strlen($r['op']):
@@ -91,7 +150,14 @@ class SqleurPreproExec extends SqleurPrepro
 					$p[self::P_PARALLÉLISME] = 0 + $r['para'];
 					break;
 			}
-			$commande = ltrim(substr($commande, strlen($r[0])));
+		}
+		
+		if(isset($défsAmbiguës))
+		{
+			// Dans le reste de la commande, les remplacements tableau sont légitimes.
+			$commande = strtr($commande, $correspDéfs);
+			$this->_sqleur->_defs['stat'] = $défsAmbiguës;
+			unset($this->_sqleur->_defs['statr']); // Et on vide son cache.
 		}
 		
 		$exprCommande =
