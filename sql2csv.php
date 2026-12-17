@@ -458,6 +458,12 @@ class SPP extends JoueurSql
 		// Notre purge de commentaires et blocs #if inutiles peut avoir laissé des trous peu appréciés de certains (SQL*Plus).
 		$sql = preg_replace("#(?:\n\\s*)+\n#", "\n", $sql);
 		
+		if(substr($sql, -1) === Sqleur::MARQUEUR_FIN)
+		{
+			$sép = '';
+			$sql = substr($sql, 0, strlen($sql) - 1);
+		}
+		else
 		$sép =
 			isset($this->sépRequêtes)
 			? $this->sépRequêtes

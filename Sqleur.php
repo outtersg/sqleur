@@ -139,6 +139,8 @@ class Sqleur
 	const FIN_FICHIER = 0; // /!\ == FIN_SUITE mais !== FIN_SUITE, pour compatibilité avec les usages if(!$laFinEstVraimentLaFin)
 	const FIN_FIN = true;
 	
+	const MARQUEUR_FIN = "\004";
+	
 	public $tailleBloc = 0x20000;
 	
 	/**
@@ -380,8 +382,13 @@ class Sqleur
 		$this->_ligne = 1;
 		while(strlen($bloc = fread($f, $this->tailleBloc)))
 			$this->_decoupeBloc($bloc, false);
+		// Habituellement les commentaires passent, en tant que prologues d'une commande qui suit.
+		// Mais si on termine par un commentaire, la sortie ne sera normalement pas appelée (pour éviter un rejet de la base de données "requête vide". Pourtant, dans certains cas (sql2csv -E), on ne souhaite pas voir disparaître ce commentaire.
+		// On adjoint donc un marqueur spécial (fin de fichier), NON supprimé par trim(), pour donner un semblant de contenu.
+		/* À FAIRE: uniquement si la sortie est un objet qui dit savoir gérer. */
+		$bouclageVirtuel = $this->_queDuVent && strlen(trim($this->_requeteEnCours)) ? self::MARQUEUR_FIN : '';
 		$r = $laFinEstVraimentLaFin !== Sqleur::FIN_SUITE
-		   ? $this->_decoupeBloc('', $laFinEstVraimentLaFin)
+		   ? $this->_decoupeBloc($bouclageVirtuel, $laFinEstVraimentLaFin)
 		   : null
 		;
 		if(($nConditionsImbriquées -= count($this->_conditions)))
