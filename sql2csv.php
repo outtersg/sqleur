@@ -254,6 +254,10 @@ class JoueurSql extends Sqleur
 	
 	public function exécuter($sql, $appliquerDéfs = false, $interne = false)
 	{
+		// A-t-on un marqueur de pur commentaire? Le PDO ne va pas vraiment apprécier (requête vide)…
+		if(substr($sql, -1) === Sqleur::MARQUEUR_FIN)
+			return;
+		
 		if($appliquerDéfs)
 			$sql = $this->_appliquerDéfs($sql);
 		if($this->bavard && !$interne)
