@@ -331,6 +331,7 @@ class Sqleur
 		}
 		catch(Exception $e)
 		{
+			fprintf(STDERR, "[31m# sqleur: %s:%s: %s[0m\n", $this->_fichier, $this->_ligne, $e->getMessage());
 			$this->restaurerÉtat();
 			throw $e;
 		}
